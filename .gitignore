@@ -50,3 +50,7 @@ venv/
 .agents/
 skills-lock.json
 *.log
+
+# Baseline CNN data and run outputs
+/baseline_cnn/data/
+/baseline_cnn/outputs/
