@@ -32,6 +32,9 @@ This repository setup did not rerun those checks or execute a GPU experiment.
 | Date | Work | Evidence or result | Next step |
 | --- | --- | --- | --- |
 | 2026-09-17 | Prepared the project for Git tracking with the requested title | Source code, notebooks, documentation, SSH configuration, and file exclusions | Create the organization repository and push `main` |
+| 2026-10-02 | Set up the Clarkson GPU and trained a from-scratch baseline CNN (5 blocks, 10 conv layers, 2.36M parameters) on the fold 1 split | `baseline_cnn/baseline_cnn.ipynb`: test macro AUC 0.878, 5.4 min on the RTX Pro 6000 | Ablation study |
+| 2026-10-04 | Ran a one-change-at-a-time ablation (13 configurations x 3 seeds, early stopping) and a combined follow-up | `baseline_cnn/ablation.ipynb`: strong augmentation best (test 0.892); larger width, no BatchNorm, lr 3e-3, 4 blocks hurt; seed alone moves test AUC by about 0.04 | Kernel and augmentation study |
+| 2026-10-15 | Kernel sweep (3, 5, 7, 7-first-layer) and augmentation levels (none, standard, strong, stronger), seed 42, 150 epochs, patience 30 | `baseline_cnn/kernels_and_augmentation.ipynb`: 3x3 best; 3x3 with standard or strong augmentation reaches validation 0.89, test 0.915; no augmentation memorizes the training set; "stronger" augmentation underfits | Choose: confirm 3x3 standard vs. strong on all 5 folds, retest a milder "stronger" level, or present current results |
 
 ## Entry template
 
