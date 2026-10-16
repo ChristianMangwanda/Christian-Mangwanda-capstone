@@ -136,8 +136,8 @@ def plot_ablation(summary: pd.DataFrame, baseline: str = "baseline", path: Path 
     apply_style()
     figure, axis = plt.subplots(figsize=(9, 0.42 * len(summary) + 1.4))
     rows = np.arange(len(summary))[::-1]
-    for prefix, label, color, offset in [("validation", "Validation (selects)", SERIES[0], 0.14),
-                                         ("test", "Test (reported)", SERIES[1], -0.14)]:
+    for prefix, label, color, offset in [("validation", "Validation", SERIES[0], 0.14),
+                                         ("test", "Test", SERIES[1], -0.14)]:
         y = rows + offset
         axis.hlines(y, summary[f"{prefix}_min"], summary[f"{prefix}_max"], color=color, linewidth=2, alpha=0.45)
         axis.plot(summary[f"{prefix}_mean"], y, "o", color=color, markersize=8, label=label,
@@ -168,9 +168,9 @@ def plot_run_comparison(results: pd.DataFrame, title: str, path: Path | None = N
     apply_style()
     figure, axis = plt.subplots(figsize=(9, 0.62 * len(results) + 1.5))
     rows = np.arange(len(results))[::-1]
-    for column, label, color, offset in [("train_auc", "Train (at kept epoch)", SERIES[2], 0.2),
-                                         ("validation_auc", "Validation (selects)", SERIES[0], 0.0),
-                                         ("test_auc", "Test (reported)", SERIES[1], -0.2)]:
+    for column, label, color, offset in [("train_auc", "Train", SERIES[2], 0.2),
+                                         ("validation_auc", "Validation", SERIES[0], 0.0),
+                                         ("test_auc", "Test", SERIES[1], -0.2)]:
         axis.plot(results[column], rows + offset, "o", color=color, markersize=8, label=label,
                   markeredgecolor=SURFACE, markeredgewidth=2)
     for row, (_, result) in zip(rows, results.iterrows()):

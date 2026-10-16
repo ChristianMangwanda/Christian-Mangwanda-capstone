@@ -7517,8 +7517,7 @@ a.anchor-link {
 </div>
 <div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
 </div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
-<h1 id="CNN:-kernel-size-and-augmentation">CNN: kernel size and augmentation<a class="anchor-link" href="#CNN:-kernel-size-and-augmentation">¶</a></h1><p>How far can the baseline CNN go? Phase 1 pushes model capacity with larger kernels and shows how much each version overfits.
-Phase 2 then adds augmentation to the best kernels to pull the overfitting back.</p>
+<h1 id="CNN:-kernel-size-and-augmentation">CNN: kernel size and augmentation<a class="anchor-link" href="#CNN:-kernel-size-and-augmentation">¶</a></h1>
 </div>
 </div>
 </div>
@@ -7529,8 +7528,7 @@ Phase 2 then adds augmentation to the best kernels to pull the overfitting back.
 </div>
 <div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
 </div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
-<h2 id="1.-Plan">1. Plan<a class="anchor-link" href="#1.-Plan">¶</a></h2><p><strong>Phase 1: kernel size.</strong> Only the kernel changes. Everything else is the baseline CNN.</p>
-<table>
+<h2 id="1.-Phase-1-kernels">1. Phase 1 kernels<a class="anchor-link" href="#1.-Phase-1-kernels">¶</a></h2><table>
 <thead>
 <tr>
 <th>Configuration</th>
@@ -7556,15 +7554,6 @@ Phase 2 then adds augmentation to the best kernels to pull the overfitting back.
 </tr>
 </tbody>
 </table>
-<p><strong>Fixed for every run:</strong> fold 1 split, seed 42, standard augmentation (flip, ±10° rotation), class weighting, dropout 0.3,
-AdamW lr 1e-3, up to 150 epochs with a cosine schedule, early stopping with patience 30.
-Each epoch also scores the un-augmented training images, so the train and validation AUC curves show the overfitting gap.</p>
-<p><strong>Choice for phase 2 (fixed before the runs):</strong></p>
-<ul>
-<li>If one kernel leads on validation macro AUC by more than 0.03, phase 2 uses it.</li>
-<li>Otherwise, phase 2 uses k3 and the kernel with the largest train-validation gap.</li>
-</ul>
-<p>With one seed per configuration, a difference under about 0.03 can be chance.</p>
 </div>
 </div>
 </div>
@@ -7750,8 +7739,7 @@ Each epoch also scores the un-augmented training images, so the train and valida
 </div>
 <div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
 </div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
-<h2 id="4.-Run-phase-1">4. Run phase 1<a class="anchor-link" href="#4.-Run-phase-1">¶</a></h2><p>The cell trains the four configurations one after another and prints every 10th epoch.
-A finished run is not trained again: the cell reprints its saved progress instead, so the notebook can be run again after an interruption.</p>
+<h2 id="4.-Run-phase-1">4. Run phase 1<a class="anchor-link" href="#4.-Run-phase-1">¶</a></h2>
 </div>
 </div>
 </div>
@@ -8200,7 +8188,7 @@ k7_stem done: validation 0.8342, test 0.8686, best epoch 74 of 104, 6.3 min (sav
 </div>
 <div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
 </div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
-<h2 id="7.-Choice-for-phase-2">7. Choice for phase 2<a class="anchor-link" href="#7.-Choice-for-phase-2">¶</a></h2>
+<h2 id="7.-Choice-for-phase-2">7. Choice for phase 2<a class="anchor-link" href="#7.-Choice-for-phase-2">¶</a></h2><p>Rule set before the runs: a kernel that leads on validation macro AUC by more than 0.03 goes to phase 2. Otherwise, phase 2 uses k3 and the kernel with the largest train-validation gap.</p>
 </div>
 </div>
 </div>
@@ -8248,7 +8236,7 @@ k7_stem done: validation 0.8342, test 0.8686, best epoch 74 of 104, 6.3 min (sav
 </div>
 <div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
 </div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
-<h2 id="8.-Phase-2-plan">8. Phase 2 plan<a class="anchor-link" href="#8.-Phase-2-plan">¶</a></h2><p>Phase 2 keeps the kernel chosen in section 7 and changes only the augmentation. Everything else matches phase 1.</p>
+<h2 id="8.-Phase-2-plan">8. Phase 2 plan<a class="anchor-link" href="#8.-Phase-2-plan">¶</a></h2><p>Phase 2 keeps the kernel chosen in section 7 and changes only the augmentation.</p>
 <table>
 <thead>
 <tr>
@@ -8275,7 +8263,6 @@ k7_stem done: validation 0.8342, test 0.8686, best epoch 74 of 104, 6.3 min (sav
 </tr>
 </tbody>
 </table>
-<p>Validation and test images never get augmentation. The standard level is the same configuration as the phase 1 run, so phase 2 reuses that run.</p>
 </div>
 </div>
 </div>
