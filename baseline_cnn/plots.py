@@ -215,3 +215,149 @@ def plot_augmentation_examples(image, transforms: dict, draws: int = 4, seed: in
     figure.tight_layout()
     save(figure, path)
     return figure
+
+
+# ---------------------------------------------------------------- simplified charts (one measure per chart)
+
+TRAIN_COLOR, VALIDATION_COLOR, TEST_COLOR = SERIES[0], SERIES[1], SERIES[2]
+
+
+def _row_axis(count: int, width: float = 8.5) -> tuple[plt.Figure, plt.Axes]:
+    apply_style()
+    figure, axis = plt.subplots(figsize=(width, 0.48 * count + 1.3))
+    axis.grid(axis="y", visible=False)
+    return figure, axis
+
+
+def _label_rows(axis: plt.Axes, rows: np.ndarray, labels: list[str], highlight: str | None) -> None:
+    axis.set_yticks(rows)
+    axis.set_yticklabels(labels)
+    for tick in axis.get_yticklabels():
+        if highlight is not None and tick.get_text().startswith(highlight):
+            tick.set_fontweight("bold")
+            tick.set_color(TEXT_PRIMARY)
+
+
+def plot_metric_dots(table: pd.DataFrame, value: str, label: str, title: str, xlabel: str,
+                     highlight: str | None = None, low: str | None = None, high: str | None = None,
+                     color: str = TEST_COLOR, path: Path | None = None) -> plt.Figure:
+    """One dot per row for a single measure, best at the top, value printed beside each dot.
+
+    `low` / `high` are optional columns for a range line (for example min and max over seeds).
+    `highlight` names the row to emphasize; a dashed line marks its value.
+    """
+    table = table.sort_values(value, ascending=False).reset_index(drop=True)
+    figure, axis = _row_axis(len(table))
+    rows = np.arange(len(table))[::-1]
+    if low is not None and high is not None:
+        axis.hlines(rows, table[low], table[high], color=color, linewidth=2, alpha=0.35)
+    axis.plot(table[value], rows, "o", color=color, markersize=9, markeredgecolor=SURFACE, markeredgewidth=2)
+    right = table[high] if high is not None else table[value]
+    for row, text_x, number in zip(rows, right, table[value]):
+        axis.annotate(f"{number:.3f}", (text_x, row), xytext=(8, 0), textcoords="offset points",
+                      va="center", color=TEXT_PRIMARY, fontsize=9)
+    if highlight is not None and table[label].str.startswith(highlight).any():
+        axis.axvline(table.loc[table[label].str.startswith(highlight), value].iloc[0], color=REFERENCE,
+                     linestyle="--", linewidth=1)
+    _label_rows(axis, rows, table[label].tolist(), highlight)
+    span = right.max() - (table[low].min() if low is not None else table[value].min())
+    axis.set_xlim(right=right.max() + 0.12 * max(span, 0.02))
+    axis.set_xlabel(xlabel)
+    axis.set_title(title)
+    figure.tight_layout()
+    save(figure, path)
+    return figure
+
+
+def plot_overfitting(table: pd.DataFrame, label: str, title: str, train: str = "train_auc",
+                     validation: str = "validation_auc", highlight: str | None = None,
+                     path: Path | None = None) -> plt.Figure:
+    """Train vs. validation AUC per row. The grey line between them is the memorization gap."""
+    table = table.assign(_gap=table[train] - table[validation]).sort_values("_gap").reset_index(drop=True)
+    figure, axis = _row_axis(len(table))
+    rows = np.arange(len(table))[::-1]
+    axis.hlines(rows, table[validation], table[train], color=GRID, linewidth=3, zorder=0)
+    axis.plot(table[train], rows, "o", color=TRAIN_COLOR, markersize=9, label="Train",
+              markeredgecolor=SURFACE, markeredgewidth=2)
+    axis.plot(table[validation], rows, "o", color=VALIDATION_COLOR, markersize=9, label="Validation",
+              markeredgecolor=SURFACE, markeredgewidth=2)
+    for row, x, gap in zip(rows, table[train], table["_gap"]):
+        axis.annotate(f"gap {gap:.3f}", (x, row), xytext=(10, 0), textcoords="offset points",
+                      va="center", color=TEXT_SECONDARY, fontsize=9)
+    _label_rows(axis, rows, table[label].tolist(), highlight)
+    axis.set_xlim(right=table[train].max() + 0.06)
+    axis.set_xlabel("Macro AUC  (smallest gap at the top)")
+    axis.set_title(title)
+    axis.legend(loc="upper center", bbox_to_anchor=(0.5, -0.12), ncol=2)
+    figure.tight_layout()
+    save(figure, path)
+    return figure
+
+
+def plot_auc_curves(history: pd.DataFrame, best_epoch: int, title: str, path: Path | None = None) -> plt.Figure:
+    """Macro AUC per epoch: train (if tracked) and validation, with the kept epoch marked."""
+    apply_style()
+    figure, axis = plt.subplots(figsize=(7.5, 3.9))
+    best = history.loc[history["epoch"] == best_epoch].iloc[0]
+    series = [("validation_macro_auc", "Validation", VALIDATION_COLOR)]
+    if "train_macro_auc" in history:
+        series.insert(0, ("train_macro_auc", "Train", TRAIN_COLOR))
+    for column, name, color in series:
+        axis.plot(history["epoch"], history[column], color=color, label=name)
+        axis.annotate(name, (history["epoch"].iloc[-1], history[column].iloc[-1]), xytext=(6, 0),
+                      textcoords="offset points", va="center", color=TEXT_PRIMARY, fontsize=9)
+    axis.axvline(best_epoch, color=REFERENCE, linestyle="--", linewidth=1)
+    axis.plot(best_epoch, best["validation_macro_auc"], "o", color=VALIDATION_COLOR, markersize=8,
+              markeredgecolor=SURFACE, markeredgewidth=2)
+    axis.annotate(f"kept: epoch {best_epoch}\nvalidation {best['validation_macro_auc']:.3f}",
+                  (best_epoch, best["validation_macro_auc"]), xytext=(8, -60), textcoords="offset points",
+                  ha="left", color=TEXT_PRIMARY, fontsize=9,
+                  arrowprops={"arrowstyle": "-", "color": REFERENCE, "linewidth": 0.8})
+    axis.set_xlim(right=history["epoch"].max() * 1.13)
+    axis.set_xlabel("Epoch")
+    axis.set_ylabel("Macro AUC")
+    axis.set_title(title)
+    axis.legend(loc="upper left")
+    figure.tight_layout()
+    save(figure, path)
+    return figure
+
+
+def plot_loss_curves(history: pd.DataFrame, best_epoch: int, title: str, path: Path | None = None) -> plt.Figure:
+    apply_style()
+    figure, axis = plt.subplots(figsize=(7.5, 3.6))
+    for column, name, color in [("train_loss", "Train", TRAIN_COLOR), ("validation_loss", "Validation", VALIDATION_COLOR)]:
+        axis.plot(history["epoch"], history[column], color=color, label=name)
+        axis.annotate(name, (history["epoch"].iloc[-1], history[column].iloc[-1]), xytext=(6, 0),
+                      textcoords="offset points", va="center", color=TEXT_PRIMARY, fontsize=9)
+    axis.axvline(best_epoch, color=REFERENCE, linestyle="--", linewidth=1)
+    axis.set_xlim(right=history["epoch"].max() * 1.13)
+    axis.set_xlabel("Epoch")
+    axis.set_ylabel("Loss")
+    axis.set_title(title)
+    axis.legend(loc="upper left")
+    figure.tight_layout()
+    save(figure, path)
+    return figure
+
+
+def plot_cv_folds(folds: pd.DataFrame, title: str, value: str = "test_auc", label: str = "config",
+                  highlight: str | None = None, path: Path | None = None) -> plt.Figure:
+    """Cross-validation: one row per model, a small dot per fold and a large dot for the mean."""
+    summary = folds.groupby(label)[value].agg(["mean", "std"]).sort_values("mean", ascending=False)
+    figure, axis = _row_axis(len(summary))
+    rows = np.arange(len(summary))[::-1]
+    for row, (name, stats) in zip(rows, summary.iterrows()):
+        values = folds.loc[folds[label] == name, value]
+        axis.plot(values, np.full(len(values), row), "o", color=TEST_COLOR, markersize=6, alpha=0.45)
+        axis.plot(stats["mean"], row, "o", color=TEST_COLOR, markersize=12, markeredgecolor=SURFACE,
+                  markeredgewidth=2)
+        axis.annotate(f"{stats['mean']:.3f} ± {stats['std']:.3f}", (values.max(), row), xytext=(10, 0),
+                      textcoords="offset points", va="center", color=TEXT_PRIMARY, fontsize=9)
+    _label_rows(axis, rows, summary.index.tolist(), highlight)
+    axis.set_xlim(right=folds[value].max() + 0.06)
+    axis.set_xlabel("Test macro AUC  (small dots = the 5 folds, large dot = mean ± standard deviation)")
+    axis.set_title(title)
+    figure.tight_layout()
+    save(figure, path)
+    return figure

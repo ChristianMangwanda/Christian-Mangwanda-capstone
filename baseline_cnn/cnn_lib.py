@@ -35,6 +35,7 @@ class RunConfig:
     widths: tuple[int, ...] = (32, 64, 128, 256, 256)
     kernel_size: int = 3
     first_kernel_size: int | None = None  # overrides the kernel of the very first conv layer only
+    kernel_sizes: tuple[int, ...] | None = None  # one kernel per block; overrides kernel_size when set
     batch_norm: bool = True
     dropout: float = 0.3
     class_weighting: bool = True
@@ -95,11 +96,14 @@ class ConvBlock(nn.Module):
 class BaselineCNN(nn.Module):
     def __init__(self, widths: tuple[int, ...] = (32, 64, 128, 256, 256), num_classes: int = len(TARGETS),
                  dropout: float = 0.3, batch_norm: bool = True, kernel_size: int = 3,
-                 first_kernel_size: int | None = None):
+                 first_kernel_size: int | None = None, kernel_sizes: tuple[int, ...] | None = None):
         super().__init__()
+        if kernel_sizes is not None and len(kernel_sizes) != len(widths):
+            raise ValueError("kernel_sizes needs one kernel per block")
+        block_kernels = kernel_sizes if kernel_sizes is not None else (kernel_size,) * len(widths)
         channels = (3, *widths)
         self.features = nn.Sequential(*[
-            ConvBlock(channels[index], channels[index + 1], batch_norm, kernel_size=kernel_size,
+            ConvBlock(channels[index], channels[index + 1], batch_norm, kernel_size=block_kernels[index],
                       first_kernel_size=first_kernel_size if index == 0 else None)
             for index in range(len(widths))
         ])
@@ -129,8 +133,8 @@ class BaselineCNN(nn.Module):
 
 # ---------------------------------------------------------------- data
 
-def load_split(data_dir: Path) -> pd.DataFrame:
-    return pd.read_csv(data_dir / "fold1_split.csv", dtype={"image_id": str})
+def load_split(data_dir: Path, fold: int = 1) -> pd.DataFrame:
+    return pd.read_csv(data_dir / f"fold{fold}_split.csv", dtype={"image_id": str})
 
 
 def load_images(frame: pd.DataFrame, image_dir: Path) -> Tensor:
@@ -203,8 +207,8 @@ class SplitData:
         self.labels = torch.tensor(self.frame[TARGETS].to_numpy(), dtype=torch.float32)
 
 
-def load_data(data_dir: Path) -> dict[str, SplitData]:
-    split = load_split(data_dir)
+def load_data(data_dir: Path, fold: int = 1) -> dict[str, SplitData]:
+    split = load_split(data_dir, fold)
     data = {}
     for name in SPLIT_SIZES:
         frame = split[split["split"] == name].reset_index(drop=True)
@@ -272,7 +276,8 @@ def train_run(config: RunConfig, seed: int, data: dict[str, SplitData], device: 
     train_eval_loader = loader("train", eval_transform, shuffle=False) if config.track_train_auc else None
 
     model = BaselineCNN(config.widths, dropout=config.dropout, batch_norm=config.batch_norm,
-                        kernel_size=config.kernel_size, first_kernel_size=config.first_kernel_size).to(device)
+                        kernel_size=config.kernel_size, first_kernel_size=config.first_kernel_size,
+                        kernel_sizes=config.kernel_sizes).to(device)
     train_labels = data["train"].labels
     positives = train_labels.sum(dim=0)
     pos_weight = (len(train_labels) - positives) / positives if config.class_weighting else torch.ones(len(TARGETS))
