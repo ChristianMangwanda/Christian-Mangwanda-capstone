@@ -1,0 +1,18 @@
+{
+  "status": "passed",
+  "runs": 7,
+  "test_images_per_run": 298,
+  "checks": [
+    "fold/seed/architecture/augmentation",
+    "best validation epoch",
+    "test image IDs and labels",
+    "all per-class and macro test AUCs recomputed from predictions",
+    "notebook execution",
+    "CV candidates by validation AUC"
+  ],
+  "candidates": [
+    "tuned_cnn_mhc",
+    "tuned_cnn_standard_adapter"
+  ],
+  "total_training_minutes": 72.66932947154467
+}

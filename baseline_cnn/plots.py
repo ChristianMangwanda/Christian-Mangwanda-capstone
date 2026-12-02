@@ -233,7 +233,8 @@ def _label_rows(axis: plt.Axes, rows: np.ndarray, labels: list[str], highlight: 
     axis.set_yticks(rows)
     axis.set_yticklabels(labels)
     for tick in axis.get_yticklabels():
-        if highlight is not None and tick.get_text().startswith(highlight):
+        if highlight is not None and (tick.get_text() == highlight if highlight in labels
+                                      else tick.get_text().startswith(highlight)):
             tick.set_fontweight("bold")
             tick.set_color(TEXT_PRIMARY)
 
@@ -256,8 +257,11 @@ def plot_metric_dots(table: pd.DataFrame, value: str, label: str, title: str, xl
     for row, text_x, number in zip(rows, right, table[value]):
         axis.annotate(f"{number:.3f}", (text_x, row), xytext=(8, 0), textcoords="offset points",
                       va="center", color=TEXT_PRIMARY, fontsize=9)
-    if highlight is not None and table[label].str.startswith(highlight).any():
-        axis.axvline(table.loc[table[label].str.startswith(highlight), value].iloc[0], color=REFERENCE,
+    highlighted = table[label].eq(highlight)
+    if highlight is not None and not highlighted.any():
+        highlighted = table[label].str.startswith(highlight)
+    if highlighted.any():
+        axis.axvline(table.loc[highlighted, value].iloc[0], color=REFERENCE,
                      linestyle="--", linewidth=1)
     _label_rows(axis, rows, table[label].tolist(), highlight)
     span = right.max() - (table[low].min() if low is not None else table[value].min())

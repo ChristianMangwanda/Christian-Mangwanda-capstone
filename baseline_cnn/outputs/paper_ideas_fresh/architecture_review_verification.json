@@ -1,0 +1,12 @@
+{
+  "status": "passed",
+  "cpu_code_cells": 14,
+  "embedded_images": 26,
+  "embedded_architecture_diagrams": 4,
+  "empty_cells": 0,
+  "hidden_outputs": 0,
+  "html_code_inputs": 0,
+  "unchanged_saved_result_files": 69,
+  "gpu_training_started": false,
+  "model_code_unchanged": true
+}

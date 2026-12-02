@@ -1,0 +1,82 @@
+{
+  "authorization": "User approved five-fold training and confirmed four models on 2026-10-29",
+  "configs": [
+    "tuned_cnn",
+    "tuned_cnn_dka",
+    "tuned_cnn_mhc",
+    "tuned_cnn_dka_mhc"
+  ],
+  "folds": [
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "reuse_folds": [
+    1
+  ],
+  "new_training_folds": [
+    2,
+    3,
+    4,
+    5
+  ],
+  "new_training_runs": 16,
+  "expected_results": 20,
+  "seed": 42,
+  "run_fold1": false,
+  "run_cv": false,
+  "sha256": {
+    "run_approved_cv.sh": "447d1328f602fe3038d1ca1eeb87ecf8494255a16429c9a92cc4ad7f1edbf744",
+    "plots.py": "1dac3ff9038ba0bb959fa7ba12c333922b354d1e92e5b922d4fbde32dee212d1",
+    "test_paper_components.py": "98970e262a29903073061e8f6b5ff84b2a646fdb83cb72fa2e83e014b077ad1e",
+    "paper_ideas.ipynb": "46a9f7bf19f8d1f01387c170302750dd7fa39947bb1e099c89874f2000fd749f",
+    "cnn_lib.py": "6bfa91c388c41db595229392b556036b9daaa747c79c7c97aa42bc5e5b5d4204"
+  },
+  "status": "complete",
+  "remote_directory": "~/capstone_baseline/paper_ideas_four_model_cv_run/",
+  "remote_pid": 709337,
+  "cpu_tests": "6 passed",
+  "gpu_smoke_tests": "passed for all four selected models",
+  "current_model": null,
+  "current_fold": null,
+  "completed_new_runs": 16,
+  "monitor": "report-cnn-training-completion",
+  "report_interval_minutes": 20,
+  "completed_model_fold_results": 20,
+  "verification": {
+    "status": "passed",
+    "models": [
+      "tuned_cnn",
+      "tuned_cnn_dka",
+      "tuned_cnn_mhc",
+      "tuned_cnn_dka_mhc"
+    ],
+    "model_fold_results": 20,
+    "new_training_runs": 16,
+    "images_per_model": 1489,
+    "seed": 42,
+    "folds": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "checks": [
+      "all requested architectures and training settings",
+      "all split file hashes match local copies",
+      "best epochs and validation metrics",
+      "test image IDs and labels",
+      "per-class and macro test AUCs recomputed",
+      "each model covers all 1489 images once",
+      "summary matches server calculations",
+      "notebook/export complete"
+    ],
+    "new_training_minutes": 182.20156062397484,
+    "all_selected_training_minutes": 227.20041338062532
+  },
+  "completion_observed_utc": "2026-10-29T21:46:08Z",
+  "monitor_status": "disabled_after_completion"
+}

@@ -1,0 +1,30 @@
+{
+  "selection": "user-approved four-model five-fold evaluation",
+  "seed": 42,
+  "augmentation": "strong",
+  "candidates": [
+    "tuned_cnn",
+    "tuned_cnn_dka",
+    "tuned_cnn_mhc",
+    "tuned_cnn_dka_mhc"
+  ],
+  "folds": [
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "reuse_folds": [
+    1
+  ],
+  "new_training_folds": [
+    2,
+    3,
+    4,
+    5
+  ],
+  "new_training_runs": 16,
+  "expected_model_fold_results": 20,
+  "run_cv": false
+}

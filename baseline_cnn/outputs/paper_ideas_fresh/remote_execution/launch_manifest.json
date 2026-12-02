@@ -1,0 +1,22 @@
+{
+  "authorization": "User said go for seven fresh fold 1 runs on 2026-10-29",
+  "seed": 42,
+  "fold": 1,
+  "run_cv": false,
+  "configs": [
+    "tuned_cnn",
+    "tuned_cnn_dka",
+    "tuned_cnn_standard_adapter",
+    "tuned_cnn_residual",
+    "tuned_cnn_mhc",
+    "tuned_cnn_dka_residual",
+    "tuned_cnn_dka_mhc"
+  ],
+  "sha256": {
+    "plots.py": "e846249cd2f6951a0abe237b102feb315844201568e504a1b046daefdc2a031d",
+    "test_paper_components.py": "98970e262a29903073061e8f6b5ff84b2a646fdb83cb72fa2e83e014b077ad1e",
+    "run_approved.sh": "447d1328f602fe3038d1ca1eeb87ecf8494255a16429c9a92cc4ad7f1edbf744",
+    "paper_ideas.ipynb": "d668674ccc111a4aeeca82ceec2f8da26c004b6c42c5c4033d79e27e7bc74312",
+    "cnn_lib.py": "6bfa91c388c41db595229392b556036b9daaa747c79c7c97aa42bc5e5b5d4204"
+  }
+}

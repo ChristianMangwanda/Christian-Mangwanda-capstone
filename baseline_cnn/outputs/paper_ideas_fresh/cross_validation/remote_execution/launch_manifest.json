@@ -1,0 +1,37 @@
+{
+  "authorization": "User approved five-fold training and confirmed four models on 2026-10-29",
+  "configs": [
+    "tuned_cnn",
+    "tuned_cnn_dka",
+    "tuned_cnn_mhc",
+    "tuned_cnn_dka_mhc"
+  ],
+  "folds": [
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "reuse_folds": [
+    1
+  ],
+  "new_training_folds": [
+    2,
+    3,
+    4,
+    5
+  ],
+  "new_training_runs": 16,
+  "expected_results": 20,
+  "seed": 42,
+  "run_fold1": false,
+  "run_cv": true,
+  "sha256": {
+    "run_approved_cv.sh": "447d1328f602fe3038d1ca1eeb87ecf8494255a16429c9a92cc4ad7f1edbf744",
+    "plots.py": "1dac3ff9038ba0bb959fa7ba12c333922b354d1e92e5b922d4fbde32dee212d1",
+    "test_paper_components.py": "98970e262a29903073061e8f6b5ff84b2a646fdb83cb72fa2e83e014b077ad1e",
+    "paper_ideas.ipynb": "46a9f7bf19f8d1f01387c170302750dd7fa39947bb1e099c89874f2000fd749f",
+    "cnn_lib.py": "6bfa91c388c41db595229392b556036b9daaa747c79c7c97aa42bc5e5b5d4204"
+  }
+}

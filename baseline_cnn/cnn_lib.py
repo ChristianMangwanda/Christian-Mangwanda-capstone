@@ -20,6 +20,7 @@ import torch
 from PIL import Image
 from sklearn.metrics import roc_auc_score
 from torch import Tensor, nn
+from torch.nn import functional as F
 from torch.utils.data import DataLoader, Dataset
 from torchvision.transforms import InterpolationMode, v2
 
@@ -47,6 +48,16 @@ class RunConfig:
     patience: int | None = 15  # None trains for max_epochs
     grad_clip: float = 1.0
     track_train_auc: bool = False  # score the un-augmented training images every epoch
+    adapter: str | None = None  # "dka" or "standard", before the final conv block
+    adapter_width: int = 16
+    large_kernel: int = 51
+    small_kernel: int = 5
+    adapter_block: int | None = None  # 0-based conv block the adapter follows; None = second to last (block 4 of 5)
+    neck: str | None = None  # "residual" or "mhc", after global pooling
+    neck_width: int = 64
+    save_weights: bool = False  # write the kept epoch's weights to best_model.pt
+    init_weights: str | None = None  # start from a saved tuned CNN; scores it as epoch 0 before training
+    backbone_lr_scale: float = 1.0  # CNN learning rate multiplier; add-ons keep learning_rate
 
 
 ABLATION_CONFIGS = [
@@ -74,6 +85,130 @@ FOLLOWUP_CONFIGS = [
 
 # ---------------------------------------------------------------- model
 
+class StandardAdapter(nn.Module):
+    def __init__(self, channels: int, width: int):
+        super().__init__()
+        self.down = nn.Conv2d(channels, width, 1)
+        self.up = nn.Conv2d(width, channels, 1)
+        nn.init.zeros_(self.up.weight)
+        nn.init.zeros_(self.up.bias)
+
+    def forward(self, value: Tensor) -> Tensor:
+        return value + self.up(F.gelu(self.down(value)))
+
+
+class DualKernelAdapter(nn.Module):
+    def __init__(self, channels: int, width: int = 16, large_kernel: int = 51, small_kernel: int = 5):
+        super().__init__()
+        if any(kernel < 1 or kernel % 2 == 0 for kernel in (large_kernel, small_kernel)):
+            raise ValueError("DKA kernels must be positive and odd")
+        self.down = nn.Conv2d(channels, width, 1)
+        self.large = nn.Conv2d(width, width, large_kernel, padding=large_kernel // 2, groups=width)
+        self.small = nn.Conv2d(width, width, small_kernel, padding=small_kernel // 2, groups=width)
+        self.up = nn.Conv2d(width, channels, 1)
+        nn.init.zeros_(self.up.weight)
+        nn.init.zeros_(self.up.bias)
+
+    def forward(self, value: Tensor) -> Tensor:
+        reduced = self.down(value)
+        return value + self.up(F.gelu(self.large(reduced) + self.small(reduced)))
+
+
+class ResidualBlock(nn.Module):
+    def __init__(self, channels: int, width: int):
+        super().__init__()
+        self.norm = nn.LayerNorm(channels)
+        self.first = nn.Linear(channels, width)
+        self.second = nn.Linear(width, channels)
+        nn.init.zeros_(self.second.weight)
+        nn.init.zeros_(self.second.bias)
+
+    def forward(self, value: Tensor) -> Tensor:
+        return value + self.second(F.gelu(self.first(self.norm(value))))
+
+
+class ResidualNeck(nn.Sequential):
+    def __init__(self, channels: int, width: int = 64, blocks: int = 4):
+        super().__init__(*[ResidualBlock(channels, width) for _ in range(blocks)])
+
+
+class RMSNormNoAffine(nn.Module):
+    def __init__(self, epsilon: float = 1e-6):
+        super().__init__()
+        self.epsilon = epsilon
+
+    def forward(self, value: Tensor) -> Tensor:
+        normalized = value.float() * torch.rsqrt(value.float().square().mean(dim=-1, keepdim=True) + self.epsilon)
+        return normalized.to(value.dtype)
+
+
+def sinkhorn_knopp(logits: Tensor, iterations: int = 20) -> Tensor:
+    """Normalize rows then columns in float32, as specified in study section 4.5."""
+    if iterations < 1:
+        raise ValueError("Sinkhorn needs at least one iteration")
+    matrix = logits.float()
+    matrix = (matrix - matrix.amax(dim=(-2, -1), keepdim=True)).exp()
+    for _ in range(iterations):
+        matrix = matrix / matrix.sum(dim=-1, keepdim=True).clamp_min(torch.finfo(torch.float32).tiny)
+        matrix = matrix / matrix.sum(dim=-2, keepdim=True).clamp_min(torch.finfo(torch.float32).tiny)
+    return matrix
+
+
+class MHCBlock(nn.Module):
+    def __init__(self, channels: int, width: int = 64, streams: int = 4):
+        super().__init__()
+        if streams != 4:
+            raise ValueError("The study mHC neck uses four streams")
+        self.streams = streams
+        self.norm = nn.LayerNorm(channels)
+        self.first = nn.Linear(channels, width)
+        self.second = nn.Linear(width, channels)
+        nn.init.zeros_(self.second.weight)
+        nn.init.zeros_(self.second.bias)
+        self.router_norm = RMSNormNoAffine()
+        self.router_projection = nn.Linear(streams * channels, 2 * streams + streams ** 2, bias=False)
+        nn.init.xavier_uniform_(self.router_projection.weight)
+        self.pre_bias = nn.Parameter(torch.full((streams,), math.log(1 / (streams - 1))))
+        self.post_bias = nn.Parameter(torch.zeros(streams))
+        target = 0.99 * torch.eye(streams) + 0.01 * torch.ones(streams, streams) / streams
+        self.residual_bias = nn.Parameter(target.log().flatten())
+        self.alpha_pre = nn.Parameter(torch.tensor(0.01))
+        self.alpha_post = nn.Parameter(torch.tensor(0.01))
+        self.alpha_residual = nn.Parameter(torch.tensor(0.01))
+
+    def maps(self, streams: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+        with torch.autocast(streams.device.type, enabled=False):
+            vector = streams.float().flatten(1)
+            dynamic = self.router_projection(self.router_norm(vector))
+            pre, post, residual = dynamic.split([4, 4, 16], dim=-1)
+            pre = torch.sigmoid(self.alpha_pre * pre + self.pre_bias).unsqueeze(1)
+            post = (2 * torch.sigmoid(self.alpha_post * post + self.post_bias)).unsqueeze(1)
+            residual = sinkhorn_knopp((self.alpha_residual * residual + self.residual_bias).reshape(-1, 4, 4))
+        return pre, post, residual
+
+    def forward(self, streams: Tensor) -> Tensor:
+        # These small pooled-feature blocks stay float32, including router matrix products.
+        with torch.autocast(streams.device.type, enabled=False):
+            pre, post, residual = self.maps(streams)
+            combined = torch.bmm(pre, streams.float()).squeeze(1)
+            update = self.second(F.gelu(self.first(self.norm(combined))))
+            output = torch.bmm(residual, streams.float()) + post.transpose(1, 2) * update.unsqueeze(1)
+        return output
+
+
+class MHCNeck(nn.Module):
+    def __init__(self, channels: int, width: int = 64, blocks: int = 4, streams: int = 4):
+        super().__init__()
+        self.streams = streams
+        self.blocks = nn.ModuleList([MHCBlock(channels, width, streams) for _ in range(blocks)])
+
+    def forward(self, value: Tensor) -> Tensor:
+        streams = value.float().unsqueeze(1).repeat(1, self.streams, 1)
+        for block in self.blocks:
+            streams = block(streams)
+        return streams.mean(dim=1)
+
+
 class ConvBlock(nn.Module):
     def __init__(self, in_channels: int, out_channels: int, batch_norm: bool = True, convs: int = 2,
                  kernel_size: int = 3, first_kernel_size: int | None = None):
@@ -96,8 +231,19 @@ class ConvBlock(nn.Module):
 class BaselineCNN(nn.Module):
     def __init__(self, widths: tuple[int, ...] = (32, 64, 128, 256, 256), num_classes: int = len(TARGETS),
                  dropout: float = 0.3, batch_norm: bool = True, kernel_size: int = 3,
-                 first_kernel_size: int | None = None, kernel_sizes: tuple[int, ...] | None = None):
+                 first_kernel_size: int | None = None, kernel_sizes: tuple[int, ...] | None = None,
+                 adapter: str | None = None, adapter_width: int = 16, large_kernel: int = 51,
+                 small_kernel: int = 5, neck: str | None = None, neck_width: int = 64,
+                 adapter_block: int | None = None):
         super().__init__()
+        if not widths or any(width < 1 for width in widths):
+            raise ValueError("widths must contain positive channel counts")
+        if adapter not in (None, "dka", "standard") or neck not in (None, "residual", "mhc"):
+            raise ValueError("Unknown adapter or neck")
+        if adapter is not None and (len(widths) < 2 or adapter_width < 1):
+            raise ValueError("An adapter needs two or more conv blocks and a positive width")
+        if neck is not None and neck_width < 1:
+            raise ValueError("neck_width must be positive")
         if kernel_sizes is not None and len(kernel_sizes) != len(widths):
             raise ValueError("kernel_sizes needs one kernel per block")
         block_kernels = kernel_sizes if kernel_sizes is not None else (kernel_size,) * len(widths)
@@ -111,9 +257,23 @@ class BaselineCNN(nn.Module):
         self.dropout = nn.Dropout(dropout)
         self.head = nn.Linear(widths[-1], num_classes)
         self.reset_parameters()
+        # Create paper components last so the baseline initialization cannot erase their zero outputs.
+        self.adapter_position = len(widths) - 2 if adapter_block is None else adapter_block
+        if adapter is not None and not 0 <= self.adapter_position < len(widths) - 1:
+            raise ValueError("adapter_block must be a conv block before the last one")
+        self.adapter = nn.Identity()
+        if adapter == "dka":
+            self.adapter = DualKernelAdapter(widths[self.adapter_position], adapter_width, large_kernel, small_kernel)
+        elif adapter == "standard":
+            self.adapter = StandardAdapter(widths[self.adapter_position], adapter_width)
+        self.neck = nn.Identity()
+        if neck == "residual":
+            self.neck = ResidualNeck(widths[-1], neck_width)
+        elif neck == "mhc":
+            self.neck = MHCNeck(widths[-1], neck_width)
 
     def reset_parameters(self) -> None:
-        for module in self.modules():
+        for module in [*self.features.modules(), *self.head.modules()]:
             if isinstance(module, nn.Conv2d):
                 nn.init.kaiming_normal_(module.weight, mode="fan_out", nonlinearity="relu")
                 if module.bias is not None:
@@ -126,9 +286,23 @@ class BaselineCNN(nn.Module):
                 nn.init.zeros_(module.bias)
 
     def forward(self, image: Tensor) -> Tensor:
-        value = self.features(image)
+        value = image
+        for index, block in enumerate(self.features):
+            value = block(value)
+            if index == self.adapter_position:
+                value = self.adapter(value)
         value = torch.flatten(self.pool(value), 1)
-        return self.head(self.dropout(value))
+        return self.head(self.dropout(self.neck(value)))
+
+
+def build_model(config: RunConfig) -> BaselineCNN:
+    return BaselineCNN(
+        config.widths, dropout=config.dropout, batch_norm=config.batch_norm, kernel_size=config.kernel_size,
+        first_kernel_size=config.first_kernel_size, kernel_sizes=config.kernel_sizes,
+        adapter=config.adapter, adapter_width=config.adapter_width, large_kernel=config.large_kernel,
+        small_kernel=config.small_kernel, neck=config.neck, neck_width=config.neck_width,
+        adapter_block=config.adapter_block,
+    )
 
 
 # ---------------------------------------------------------------- data
@@ -235,11 +409,32 @@ def per_class_auc(labels: np.ndarray, probabilities: np.ndarray) -> dict[str, fl
     }
 
 
-def parameter_groups(model: nn.Module, weight_decay: float) -> list[dict]:
-    return [
-        {"params": [p for p in model.parameters() if p.ndim > 1], "weight_decay": weight_decay},
-        {"params": [p for p in model.parameters() if p.ndim <= 1], "weight_decay": 0.0},
-    ]
+ADDON_PREFIXES = ("adapter.", "neck.")
+
+
+def parameter_groups(model: nn.Module, weight_decay: float, learning_rate: float | None = None,
+                     backbone_lr_scale: float = 1.0) -> list[dict]:
+    """Decay matrices only. CNN parameters run at learning_rate * backbone_lr_scale, add-ons at learning_rate."""
+    groups = []
+    for added in (False, True):
+        named = [(name, p) for name, p in model.named_parameters() if name.startswith(ADDON_PREFIXES) == added]
+        for decay in (True, False):
+            params = [p for _, p in named if (p.ndim > 1) == decay]
+            if not params:
+                continue
+            group = {"params": params, "weight_decay": weight_decay if decay else 0.0}
+            if learning_rate is not None:
+                group["lr"] = learning_rate * (1.0 if added else backbone_lr_scale)
+            groups.append(group)
+    return groups
+
+
+def load_base_weights(model: nn.Module, path: str | Path) -> None:
+    """Load a saved tuned-CNN state; only the zero-initialized add-on weights may be missing."""
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    missing, unexpected = model.load_state_dict(state, strict=False)
+    if unexpected or any(not key.startswith(ADDON_PREFIXES) for key in missing):
+        raise ValueError(f"{path} does not match the model: missing {missing}, unexpected {unexpected}")
 
 
 @torch.no_grad()
@@ -275,16 +470,18 @@ def train_run(config: RunConfig, seed: int, data: dict[str, SplitData], device: 
 
     train_eval_loader = loader("train", eval_transform, shuffle=False) if config.track_train_auc else None
 
-    model = BaselineCNN(config.widths, dropout=config.dropout, batch_norm=config.batch_norm,
-                        kernel_size=config.kernel_size, first_kernel_size=config.first_kernel_size,
-                        kernel_sizes=config.kernel_sizes).to(device)
+    model = build_model(config)
+    if config.init_weights is not None:
+        load_base_weights(model, config.init_weights)
+    model = model.to(device)
     train_labels = data["train"].labels
     positives = train_labels.sum(dim=0)
     pos_weight = (len(train_labels) - positives) / positives if config.class_weighting else torch.ones(len(TARGETS))
     loss_fn = nn.BCEWithLogitsLoss(pos_weight=pos_weight.to(device))
     validation_loss_fn = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
-    optimizer = torch.optim.AdamW(parameter_groups(model, config.weight_decay), lr=config.learning_rate,
-                                  betas=(0.9, 0.999), eps=1e-8)
+    optimizer = torch.optim.AdamW(
+        parameter_groups(model, config.weight_decay, config.learning_rate, config.backbone_lr_scale),
+        lr=config.learning_rate, betas=(0.9, 0.999), eps=1e-8)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=config.max_epochs, eta_min=0.0)
     scaler = torch.amp.GradScaler(device.type, enabled=amp)
     if device.type == "cuda":
@@ -294,9 +491,46 @@ def train_run(config: RunConfig, seed: int, data: dict[str, SplitData], device: 
     best_auc, best_epoch, best_state = -math.inf, 0, None
     stopped_early = False
     start = time.perf_counter()
+
+    def evaluate(epoch: int, train_loss: float, learning_rates: tuple[float, float]) -> float:
+        nonlocal best_auc, best_epoch, best_state
+        validation_labels, validation_logits = predict(model, validation_loader, device, amp)
+        validation_loss = float(validation_loss_fn(torch.from_numpy(validation_logits),
+                                                   torch.from_numpy(validation_labels)))
+        class_auc = per_class_auc(validation_labels, sigmoid(validation_logits))
+        validation_auc = float(np.mean(list(class_auc.values())))
+        if validation_auc > best_auc:
+            best_auc, best_epoch = validation_auc, epoch
+            best_state = copy.deepcopy({key: value.detach().cpu() for key, value in model.state_dict().items()})
+        train_extra = {}
+        if train_eval_loader is not None:
+            train_eval_labels, train_eval_logits = predict(model, train_eval_loader, device, amp)
+            train_extra["train_macro_auc"] = float(np.mean(list(
+                per_class_auc(train_eval_labels, sigmoid(train_eval_logits)).values())))
+        history.append({
+            "epoch": epoch,
+            "learning_rate": learning_rates[1],
+            "backbone_learning_rate": learning_rates[0],
+            "train_loss": train_loss,
+            **train_extra,
+            "validation_loss": validation_loss,
+            "validation_macro_auc": validation_auc,
+            **{f"validation_auc_{target}": value for target, value in class_auc.items()},
+            "elapsed_seconds": time.perf_counter() - start,
+        })
+        return validation_auc
+
+    def current_learning_rates() -> tuple[float, float]:
+        return optimizer.param_groups[0]["lr"], optimizer.param_groups[-1]["lr"]
+
+    if config.init_weights is not None:
+        # Epoch 0 is the loaded tuned CNN before any fine-tuning; keeping it means the add-on did not help.
+        validation_auc = evaluate(0, math.nan, current_learning_rates())
+        log(f"{config.name} seed {seed} epoch   0  (loaded base weights)  val_auc {validation_auc:.4f}")
+
     for epoch in range(1, config.max_epochs + 1):
         model.train()
-        learning_rate = optimizer.param_groups[0]["lr"]
+        learning_rates = current_learning_rates()
         train_loss = 0.0
         for images, targets in train_loader:
             images = images.to(device, non_blocking=True)
@@ -313,33 +547,11 @@ def train_run(config: RunConfig, seed: int, data: dict[str, SplitData], device: 
             train_loss += loss.item() * len(targets)
         scheduler.step()
 
-        validation_labels, validation_logits = predict(model, validation_loader, device, amp)
-        validation_loss = float(validation_loss_fn(torch.from_numpy(validation_logits),
-                                                   torch.from_numpy(validation_labels)))
-        class_auc = per_class_auc(validation_labels, sigmoid(validation_logits))
-        validation_auc = float(np.mean(list(class_auc.values())))
-        if validation_auc > best_auc:
-            best_auc, best_epoch = validation_auc, epoch
-            best_state = copy.deepcopy({key: value.detach().cpu() for key, value in model.state_dict().items()})
-        train_extra = {}
-        if train_eval_loader is not None:
-            train_eval_labels, train_eval_logits = predict(model, train_eval_loader, device, amp)
-            train_extra["train_macro_auc"] = float(np.mean(list(
-                per_class_auc(train_eval_labels, sigmoid(train_eval_logits)).values())))
-
-        history.append({
-            "epoch": epoch,
-            "learning_rate": learning_rate,
-            "train_loss": train_loss / len(train_labels),
-            **train_extra,
-            "validation_loss": validation_loss,
-            "validation_macro_auc": validation_auc,
-            **{f"validation_auc_{target}": value for target, value in class_auc.items()},
-            "elapsed_seconds": time.perf_counter() - start,
-        })
+        validation_auc = evaluate(epoch, train_loss / len(train_labels), learning_rates)
         stopping = config.patience is not None and epoch - best_epoch >= config.patience
         if epoch % log_every == 0 or epoch == 1 or stopping or epoch == config.max_epochs:
-            train_auc_text = f"train_auc {train_extra['train_macro_auc']:.4f}  " if train_extra else ""
+            train_auc_text = (f"train_auc {history[-1]['train_macro_auc']:.4f}  "
+                              if "train_macro_auc" in history[-1] else "")
             log(f"{config.name} seed {seed} epoch {epoch:3d}  train_loss {history[-1]['train_loss']:.4f}  "
                 f"{train_auc_text}val_auc {validation_auc:.4f}  best {best_auc:.4f} (epoch {best_epoch})")
         if stopping:
@@ -351,7 +563,7 @@ def train_run(config: RunConfig, seed: int, data: dict[str, SplitData], device: 
     test_labels, test_logits = predict(model, test_loader, device, amp)
     test_probabilities = sigmoid(test_logits)
     test_auc = per_class_auc(test_labels, test_probabilities)
-    best_row = history[best_epoch - 1]
+    best_row = next(row for row in history if row["epoch"] == best_epoch)
 
     metrics = {
         "config": config.name,
@@ -362,7 +574,7 @@ def train_run(config: RunConfig, seed: int, data: dict[str, SplitData], device: 
         "best_validation_macro_auc": best_auc,
         "train_macro_auc_at_best_epoch": best_row.get("train_macro_auc"),
         "validation_auc_by_class": {target: best_row[f"validation_auc_{target}"] for target in TARGETS},
-        "epochs_trained": len(history),
+        "epochs_trained": history[-1]["epoch"],
         "stopped_early": stopped_early,
         "parameters": sum(p.numel() for p in model.parameters()),
         "runtime_seconds": runtime_seconds,
@@ -381,4 +593,6 @@ def train_run(config: RunConfig, seed: int, data: dict[str, SplitData], device: 
         pd.DataFrame(history).to_csv(output_dir / "history.csv", index=False)
         predictions.to_csv(output_dir / "test_predictions.csv", index=False)
         (output_dir / "metrics.json").write_text(json.dumps(metrics, indent=2))
+        if config.save_weights:
+            torch.save(best_state, output_dir / "best_model.pt")
     return metrics

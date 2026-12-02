@@ -1,0 +1,32 @@
+{
+  "status": "passed",
+  "models": [
+    "tuned_cnn",
+    "tuned_cnn_dka",
+    "tuned_cnn_mhc",
+    "tuned_cnn_dka_mhc"
+  ],
+  "model_fold_results": 20,
+  "new_training_runs": 16,
+  "images_per_model": 1489,
+  "seed": 42,
+  "folds": [
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "checks": [
+    "all requested architectures and training settings",
+    "all split file hashes match local copies",
+    "best epochs and validation metrics",
+    "test image IDs and labels",
+    "per-class and macro test AUCs recomputed",
+    "each model covers all 1489 images once",
+    "summary matches server calculations",
+    "notebook/export complete"
+  ],
+  "new_training_minutes": 182.20156062397484,
+  "all_selected_training_minutes": 227.20041338062532
+}
