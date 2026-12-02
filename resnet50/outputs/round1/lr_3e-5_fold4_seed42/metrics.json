@@ -1,0 +1,48 @@
+{
+  "config": "lr_3e-5",
+  "seed": 42,
+  "test_macro_auc": 0.9231065302621907,
+  "test_auc_by_class": {
+    "DR": 0.9530357142857142,
+    "NORMAL": 0.9336734693877552,
+    "ODC": 0.9271082017712746,
+    "MH": 0.9771297884505432,
+    "DN": 0.8245854774156661
+  },
+  "best_epoch": 39,
+  "best_validation_macro_auc": 0.9000523737603727,
+  "train_macro_auc_at_best_epoch": 0.9970095305832907,
+  "validation_auc_by_class": {
+    "DR": 0.8930283224400872,
+    "NORMAL": 0.9689753320683112,
+    "ODC": 0.9017487344684768,
+    "MH": 0.9276859504132231,
+    "DN": 0.8088235294117647
+  },
+  "epochs_trained": 49,
+  "stopped_early": true,
+  "parameters": 23518277,
+  "trainable_parameters": 23518277,
+  "runtime_seconds": 263.9365883450955,
+  "device": "NVIDIA RTX Pro 6000 Blackwell DC-96Q",
+  "peak_gpu_memory_bytes": 1897735168,
+  "torch_version": "2.11.0+cu128",
+  "run_config": {
+    "name": "lr_3e-5",
+    "weights": "IMAGENET1K_V2",
+    "image_size": 224,
+    "augmentation": "default",
+    "class_weighting": false,
+    "dropout": 0.0,
+    "learning_rate": 3e-05,
+    "backbone_lr_scale": 1.0,
+    "frozen_stages": 0,
+    "weight_decay": 0.0001,
+    "batch_size": 32,
+    "max_epochs": 50,
+    "patience": 10,
+    "grad_clip": 1.0,
+    "track_train_auc": true,
+    "save_weights": true
+  }
+}
